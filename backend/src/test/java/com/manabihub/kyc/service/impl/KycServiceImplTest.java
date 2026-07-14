@@ -13,6 +13,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -91,23 +92,26 @@ class KycServiceImplTest {
     }
 
     @Test
-    void testReviewKyc_WhenNotAuthorized_ShouldThrowException() {
-        UUID randomAdminId = UUID.randomUUID();
-        when(adminAccountRepository.existsByAdminIdAndRoleCodes(any(UUID.class), anyList())).thenReturn(false);
+    @DisplayName("UTC02 - Should throw exception when status is PENDING (Invalid logic)")
+    void testReviewKyc_UTC02_InvalidStatusPending() {
+        when(adminAccountRepository.existsByAdminIdAndRoleCodes(eq(courseManager.getId()), anyList())).thenReturn(true);
+        when(kycRequestRepository.findById(kycId)).thenReturn(Optional.of(pendingKycRequest));
+        when(adminAccountRepository.findById(courseManager.getId())).thenReturn(Optional.of(courseManager));
 
-        KycReviewRequest request = new KycReviewRequest(KycRequestStatus.APPROVED, "OK");
+        KycReviewRequest request = new KycReviewRequest(KycRequestStatus.PENDING, "Pending Note");
 
         BusinessException exception = assertThrows(BusinessException.class, () ->
-                kycService.reviewKyc(kycId, request, randomAdminId, "SYSTEM_ADMIN", "admin@manabihub.local")
+                kycService.reviewKyc(kycId, request, courseManager.getId(), "COURSE_MANAGER", "manager@manabihub.local")
         );
 
-        assertEquals("ADMIN_PERMISSION_DENIED", exception.getMessageCode());
-        assertEquals(HttpStatus.FORBIDDEN, exception.getHttpStatus());
+        assertEquals("VALIDATION_FAILED", exception.getMessageCode());
+        assertEquals(HttpStatus.BAD_REQUEST, exception.getHttpStatus());
         verify(kycRequestRepository, never()).save(any());
     }
 
     @Test
-    void testReviewKyc_WhenRejectWithoutNote_ShouldThrowException() {
+    @DisplayName("UTC03 - Should throw exception when Rejecting without note")
+    void testReviewKyc_UTC03_RejectWithoutNote() {
         when(adminAccountRepository.existsByAdminIdAndRoleCodes(eq(courseManager.getId()), anyList())).thenReturn(true);
         when(kycRequestRepository.findById(kycId)).thenReturn(Optional.of(pendingKycRequest));
         when(adminAccountRepository.findById(courseManager.getId())).thenReturn(Optional.of(courseManager));
@@ -124,12 +128,13 @@ class KycServiceImplTest {
     }
 
     @Test
-    void testReviewKyc_WhenInvalidStatus_ShouldThrowException() {
+    @DisplayName("UTC04 - Should throw exception when Correction Required without note")
+    void testReviewKyc_UTC04_CorrectionWithoutNote() {
         when(adminAccountRepository.existsByAdminIdAndRoleCodes(eq(courseManager.getId()), anyList())).thenReturn(true);
         when(kycRequestRepository.findById(kycId)).thenReturn(Optional.of(pendingKycRequest));
         when(adminAccountRepository.findById(courseManager.getId())).thenReturn(Optional.of(courseManager));
 
-        KycReviewRequest request = new KycReviewRequest(KycRequestStatus.DRAFT, "Drafting");
+        KycReviewRequest request = new KycReviewRequest(KycRequestStatus.CORRECTION_REQUIRED, ""); // empty note
 
         BusinessException exception = assertThrows(BusinessException.class, () ->
                 kycService.reviewKyc(kycId, request, courseManager.getId(), "COURSE_MANAGER", "manager@manabihub.local")
@@ -141,7 +146,47 @@ class KycServiceImplTest {
     }
 
     @Test
-    void testReviewKyc_WhenApprove_ShouldSaveAllEntitiesAndUpgradeStatus() throws Exception {
+    @DisplayName("UTC05 - Should reject KYC successfully and save entities")
+    void testReviewKyc_UTC05_RejectSuccess() throws Exception {
+        when(adminAccountRepository.existsByAdminIdAndRoleCodes(eq(courseManager.getId()), anyList())).thenReturn(true);
+        when(adminAccountRepository.findById(courseManager.getId())).thenReturn(Optional.of(courseManager));
+        when(kycRequestRepository.findById(kycId)).thenReturn(Optional.of(pendingKycRequest));
+        when(kycRequestRepository.save(any(KycRequest.class))).thenAnswer(i -> i.getArguments()[0]);
+
+        KycReviewRequest request = new KycReviewRequest(KycRequestStatus.REJECTED, "Invalid documents");
+
+        KycRequestResponse response = kycService.reviewKyc(kycId, request, courseManager.getId(), "COURSE_MANAGER", "manager@manabihub.local");
+
+        assertNotNull(response);
+        assertEquals(KycRequestStatus.REJECTED, response.getStatus());
+
+        assertEquals(TeacherKycStatus.REJECTED, teacherProfile.getKycStatus());
+        assertFalse(teacherProfile.isCanPublishCourse());
+        verify(teacherProfileRepository).save(teacherProfile);
+    }
+
+    @Test
+    @DisplayName("UTC06 - Should set Correction Required successfully and save entities")
+    void testReviewKyc_UTC06_CorrectionSuccess() throws Exception {
+        when(adminAccountRepository.existsByAdminIdAndRoleCodes(eq(courseManager.getId()), anyList())).thenReturn(true);
+        when(adminAccountRepository.findById(courseManager.getId())).thenReturn(Optional.of(courseManager));
+        when(kycRequestRepository.findById(kycId)).thenReturn(Optional.of(pendingKycRequest));
+        when(kycRequestRepository.save(any(KycRequest.class))).thenAnswer(i -> i.getArguments()[0]);
+        when(kycDocumentRepository.findByKycRequestIdOrderByCreatedAtAsc(any())).thenReturn(List.of());
+
+        KycReviewRequest request = new KycReviewRequest(KycRequestStatus.CORRECTION_REQUIRED, "ID Card is blurry");
+
+        KycRequestResponse response = kycService.reviewKyc(kycId, request, courseManager.getId(), "COURSE_MANAGER", "manager@manabihub.local");
+
+        assertNotNull(response);
+        assertEquals(KycRequestStatus.CORRECTION_REQUIRED, response.getStatus());
+        assertEquals(TeacherKycStatus.CORRECTION_REQUIRED, teacherProfile.getKycStatus());
+        verify(teacherProfileRepository).save(teacherProfile);
+    }
+
+    @Test
+    @DisplayName("UTC07 - Should approve KYC successfully and save entities")
+    void testReviewKyc_UTC07_ApproveSuccess() throws Exception {
         when(adminAccountRepository.existsByAdminIdAndRoleCodes(eq(courseManager.getId()), anyList())).thenReturn(true);
         when(adminAccountRepository.findById(courseManager.getId())).thenReturn(Optional.of(courseManager));
         when(kycRequestRepository.findById(kycId)).thenReturn(Optional.of(pendingKycRequest));
@@ -163,7 +208,41 @@ class KycServiceImplTest {
     }
 
     @Test
-    void testReviewKyc_WhenStatusNotPending_ShouldThrowConflict() {
+    @DisplayName("UTC08 - Should throw exception when Admin is unauthorized")
+    void testReviewKyc_UTC08_Unauthorized() {
+        UUID randomAdminId = UUID.randomUUID();
+        when(adminAccountRepository.existsByAdminIdAndRoleCodes(any(UUID.class), anyList())).thenReturn(false);
+
+        KycReviewRequest request = new KycReviewRequest(KycRequestStatus.APPROVED, "OK");
+
+        BusinessException exception = assertThrows(BusinessException.class, () ->
+                kycService.reviewKyc(kycId, request, randomAdminId, "SYSTEM_ADMIN", "admin@manabihub.local")
+        );
+
+        assertEquals("ADMIN_PERMISSION_DENIED", exception.getMessageCode());
+        assertEquals(HttpStatus.FORBIDDEN, exception.getHttpStatus());
+        verify(kycRequestRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("UTC09 - Should throw COMMON_NOT_FOUND when KYC ID does not exist")
+    void testReviewKyc_UTC09_NotFound() {
+        when(adminAccountRepository.existsByAdminIdAndRoleCodes(eq(courseManager.getId()), anyList())).thenReturn(true);
+        when(kycRequestRepository.findById(kycId)).thenReturn(Optional.empty());
+
+        KycReviewRequest request = new KycReviewRequest(KycRequestStatus.APPROVED, "OK");
+
+        BusinessException exception = assertThrows(BusinessException.class, () ->
+                kycService.reviewKyc(kycId, request, courseManager.getId(), "COURSE_MANAGER", "manager@manabihub.local")
+        );
+
+        assertEquals("COMMON_NOT_FOUND", exception.getMessageCode());
+        verify(kycRequestRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("UTC10 - Should throw COMMON_CONFLICT when KYC is not PENDING")
+    void testReviewKyc_UTC10_StatusNotPendingConflict() {
         when(adminAccountRepository.existsByAdminIdAndRoleCodes(eq(courseManager.getId()), anyList())).thenReturn(true);
 
         KycRequest approvedRequest = new KycRequest();
@@ -178,5 +257,28 @@ class KycServiceImplTest {
         );
 
         assertEquals("COMMON_CONFLICT", exception.getMessageCode());
+    }
+
+
+
+
+
+
+
+    @Test
+    @DisplayName("UTC11 - Should throw exception when database save fails")
+    void testReviewKyc_UTC11_DatabaseError() {
+        when(adminAccountRepository.existsByAdminIdAndRoleCodes(eq(courseManager.getId()), anyList())).thenReturn(true);
+        when(adminAccountRepository.findById(courseManager.getId())).thenReturn(Optional.of(courseManager));
+        when(kycRequestRepository.findById(kycId)).thenReturn(Optional.of(pendingKycRequest));
+        when(kycRequestRepository.save(any(KycRequest.class))).thenThrow(new RuntimeException("Database connection error"));
+
+        KycReviewRequest request = new KycReviewRequest(KycRequestStatus.APPROVED, "OK");
+
+        RuntimeException exception = assertThrows(RuntimeException.class, () ->
+                kycService.reviewKyc(kycId, request, courseManager.getId(), "COURSE_MANAGER", "manager@manabihub.local")
+        );
+
+        assertEquals("Database connection error", exception.getMessage());
     }
 }

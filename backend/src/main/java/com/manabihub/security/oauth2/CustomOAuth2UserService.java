@@ -27,7 +27,7 @@ public class CustomOAuth2UserService extends DefaultOAuth2UserService {
     @Override
     @Transactional
     public OAuth2User loadUser(OAuth2UserRequest userRequest) throws OAuth2AuthenticationException {
-        OAuth2User oauth2User = super.loadUser(userRequest);
+        OAuth2User oauth2User = getOAuth2User(userRequest);
 
         String email = oauth2User.getAttribute("email");
         String name = oauth2User.getAttribute("name");
@@ -72,5 +72,9 @@ public class CustomOAuth2UserService extends DefaultOAuth2UserService {
 
         return new CustomOAuth2User(oauth2User, appUser);
 
+    }
+
+    protected OAuth2User getOAuth2User(OAuth2UserRequest userRequest) {
+        return super.loadUser(userRequest);
     }
 }

@@ -7,6 +7,7 @@ import com.manabihub.kyc.dto.response.KycRequestResponse;
 import com.manabihub.kyc.service.KycService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.DisplayName;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
@@ -78,7 +79,44 @@ class AdminKycControllerTest {
     }
 
     @Test
-    void testApproveKyc() throws Exception {
+    @DisplayName("UTC01 - Should return 400 Bad Request when status is null (Controller Validation)")
+    void testReviewKyc_UTC01_StatusNull() throws Exception {
+        KycReviewRequest reviewRequest = KycReviewRequest.builder()
+                .status(null) // Invalid input
+                .build();
+
+        mockMvc.perform(post("/api/v1/admin/kyc-requests/" + seededKycId + "/review")
+                        .with(jwt().jwt(j -> j.subject("c0000000-0000-0000-0000-000000000002")))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(reviewRequest)))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    @DisplayName("Should return 400 Bad Request when Rejecting without a reason")
+    void testReviewKyc_RejectKycWithoutReasonFails() throws Exception {
+        KycReviewRequest reviewRequest = KycReviewRequest.builder()
+                .status(KycRequestStatus.REJECTED)
+                .decisionNote("") // Empty reason
+                .build();
+
+        when(kycService.reviewKyc(eq(seededKycId), any(KycReviewRequest.class), any(), any(), any()))
+                .thenThrow(new com.manabihub.common.exception.BusinessException(
+                        "VALIDATION_FAILED",
+                        "Decision reason is required for rejection or correction request",
+                        org.springframework.http.HttpStatus.BAD_REQUEST
+                ));
+
+        mockMvc.perform(post("/api/v1/admin/kyc-requests/" + seededKycId + "/review")
+                        .with(jwt().jwt(j -> j.subject("c0000000-0000-0000-0000-000000000002")))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(reviewRequest)))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    @DisplayName("Should return 200 OK when Approving KYC successfully")
+    void testReviewKyc_ApproveKyc() throws Exception {
         KycReviewRequest reviewRequest = KycReviewRequest.builder()
                 .status(KycRequestStatus.APPROVED)
                 .decisionNote("Looks good")
@@ -98,26 +136,5 @@ class AdminKycControllerTest {
                 .andExpect(jsonPath("$.success", is(true)))
                 .andExpect(jsonPath("$.messageCode", is("ADMIN_ACTION_SUCCESS")))
                 .andExpect(jsonPath("$.data.status", is("APPROVED")));
-    }
-
-    @Test
-    void testRejectKycWithoutReasonFails() throws Exception {
-        KycReviewRequest reviewRequest = KycReviewRequest.builder()
-                .status(KycRequestStatus.REJECTED)
-                .decisionNote("") // Empty reason
-                .build();
-
-        when(kycService.reviewKyc(eq(seededKycId), any(KycReviewRequest.class), any(), any(), any()))
-                .thenThrow(new com.manabihub.common.exception.BusinessException(
-                        "VALIDATION_FAILED",
-                        "Decision reason is required for rejection or correction request",
-                        org.springframework.http.HttpStatus.BAD_REQUEST
-                ));
-
-        mockMvc.perform(post("/api/v1/admin/kyc-requests/" + seededKycId + "/review")
-                        .with(jwt().jwt(j -> j.subject("c0000000-0000-0000-0000-000000000002")))
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(reviewRequest)))
-                .andExpect(status().isBadRequest());
     }
 }
